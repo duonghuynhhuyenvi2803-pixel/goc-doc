@@ -271,3 +271,14 @@ button { font: inherit; color: inherit; cursor: pointer; }
 /* khung chữ (text box) trong Word */
 .gd-frame { display: flex; flex-direction: column; box-sizing: border-box; margin: 4pt auto; overflow: hidden; text-indent: 0; }
 .gd-frame p { margin: 0; }
+/* hình vẽ Word (DrawingML) */
+.gd-draw { display: inline-block; position: relative; vertical-align: bottom; text-indent: 0; line-height: normal; }
+.gd-draw.gd-abs { position: absolute; display: block; }
+.gd-draw.gd-block { display: block; margin: 4pt 0; }
+.gd-group, .gd-shape { position: absolute; box-sizing: border-box; }
+.gd-geom { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.gd-text { position: absolute; inset: 0; display: flex; flex-direction: column; box-sizing: border-box; overflow: visible; white-space: normal; text-indent: 0; line-height: 1.15; text-align: left; }
+.gd-text .gd-p { margin: 0; }
+.gd-tbl { border-collapse: collapse; width: 100%; }
+.gd-tbl td { border: 1px solid #999; padding: 2px 4px; vertical-align: top; }
+.html-stage section.docx, .html-scale section.docx { position: relative; }

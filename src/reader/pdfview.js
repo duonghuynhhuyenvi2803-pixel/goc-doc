@@ -148,13 +148,21 @@ export class PdfView {
         const { renderAsync } = await import('docx-preview');
         this.styleBox = el('div', 'docx-styles');
         this.root.appendChild(this.styleBox);
-        await renderAsync(data, stage, this.styleBox, {
+        // hình vẽ Word (group, khung, text box…) mà docx-preview không vẽ được → tự vẽ
+        const { prepareDocx, renderDrawings } = await import('./drawingml.js');
+        let prep = null;
+        try { prep = await prepareDocx(data); } catch (e) { console.warn('prepareDocx', e); }
+        const docData = prep?.data || data;
+        await renderAsync(docData, stage, this.styleBox, {
           className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: false,
           ignoreWidth: false, ignoreHeight: false, experimental: true, useBase64URL: true, renderComments: false,
         });
+        try { renderDrawings(stage, prep); } catch (e) { console.warn('renderDrawings', e); }
         const { readFrameStyles, fixFrames } = await import('./docxfix.js');
-        fixFrames(stage, await readFrameStyles(data));
-        nodes = [...stage.querySelectorAll('.docx-wrapper > section')];
+        fixFrames(stage, await readFrameStyles(docData));
+        // bỏ các trang rỗng (docx-preview hay tạo trang trắng ở chỗ ngắt trang)
+        nodes = [...stage.querySelectorAll('.docx-wrapper > section')].filter((s) =>
+          s.innerText.trim() || s.querySelector('img,svg,table,.gd-draw,.gd-frame'));
       } else if (kind === 'pptx') {
         const { init } = await import('pptx-preview');
         const box = el('div');

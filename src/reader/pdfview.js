@@ -152,6 +152,8 @@ export class PdfView {
           className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: false,
           ignoreWidth: false, ignoreHeight: false, experimental: true, useBase64URL: true, renderComments: false,
         });
+        const { readFrameStyles, fixFrames } = await import('./docxfix.js');
+        fixFrames(stage, await readFrameStyles(data));
         nodes = [...stage.querySelectorAll('.docx-wrapper > section')];
       } else if (kind === 'pptx') {
         const { init } = await import('pptx-preview');

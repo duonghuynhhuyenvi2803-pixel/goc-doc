@@ -268,3 +268,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .badge.pdf { background: #e03131; }
 .badge.docx { background: #1971c2; }
 .badge.pptx { background: #e8590c; }
+/* khung chữ (text box) trong Word */
+.gd-frame { display: flex; flex-direction: column; box-sizing: border-box; margin: 4pt auto; overflow: hidden; text-indent: 0; }
+.gd-frame p { margin: 0; }

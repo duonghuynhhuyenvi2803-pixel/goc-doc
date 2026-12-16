@@ -161,8 +161,11 @@ export class PdfView {
         const { readFrameStyles, fixFrames } = await import('./docxfix.js');
         fixFrames(stage, await readFrameStyles(docData));
         // bỏ các trang rỗng (docx-preview hay tạo trang trắng ở chỗ ngắt trang)
-        nodes = [...stage.querySelectorAll('.docx-wrapper > section')].filter((s) =>
-          s.innerText.trim() || s.querySelector('img,svg,table,.gd-draw,.gd-frame'));
+        // (khung đang ẩn nên phải dùng textContent; chỉ xét phần thân, không tính header/footer)
+        nodes = [...stage.querySelectorAll('.docx-wrapper > section')].filter((s) => {
+          const body = s.querySelector('article') || s;
+          return body.textContent.trim() || body.querySelector('img,svg,table,.gd-draw,.gd-frame') || s.querySelector(':scope > .gd-draw');
+        });
       } else if (kind === 'pptx') {
         const { init } = await import('pptx-preview');
         const box = el('div');

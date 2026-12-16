@@ -47,7 +47,12 @@ export class PdfView {
     }, { root: this.scroller, rootMargin: '600px 0px' });
 
     this.scroller.addEventListener('scroll', () => { this.hidePopup(); this.trackPage(); }, { passive: true });
+    // Chỉ dàn lại trang khi BỀ NGANG khung đổi (kéo thanh chia, xoay máy) —
+    // đổi chiều cao (thanh địa chỉ điện thoại, bàn phím) không được làm nhảy trang.
     this.ro = new ResizeObserver(() => {
+      const w = this.scroller.clientWidth;
+      if (Math.abs(w - (this._lastW || 0)) < 2) return;
+      this._lastW = w;
       clearTimeout(this._rt);
       this._rt = setTimeout(() => this.relayout(), 150);
     });
@@ -73,6 +78,7 @@ export class PdfView {
     clearTimeout(this._st);
     this.io.disconnect();
     this.ro.disconnect();
+    this.nodeRO?.disconnect();
     document.removeEventListener('selectionchange', this._sel);
     this.pdf?.destroy();
     if (window.CSS?.highlights) CSS.highlights.delete('gd-search');
@@ -181,6 +187,7 @@ export class PdfView {
       stage.remove();
     }
     this.relayout();
+    this.watchHtmlSizes();
     this.applyTool();
     requestAnimationFrame(() => this.goTo(startPage, null, false));
     return this.pages.length;
@@ -208,11 +215,45 @@ export class PdfView {
     else { this.drawHighlights(p); this.drawInk(p); }
   }
 
+  // Giữ nguyên chỗ đang đọc (trang + vị trí trong trang) khi phóng to / đổi khổ
+  anchor() {
+    const top = this.scroller.scrollTop;
+    const p = this.pages.find((x) => x.el.offsetTop + x.el.offsetHeight > top) || this.pages[0];
+    return { p, frac: p.el.offsetHeight ? (top - p.el.offsetTop) / p.el.offsetHeight : 0 };
+  }
+  restore({ p, frac }) {
+    this.scroller.scrollTop = p.el.offsetTop + frac * p.el.offsetHeight;
+  }
+
   relayout() {
     if (this.dead || !this.pages.length) return;
-    const keep = this.currentPage;
+    const a = this.anchor();
+    this._lastW = this.scroller.clientWidth;
     for (const p of this.pages) this.sizePage(p);
-    this.goTo(keep, null, false);
+    this.restore(a);
+  }
+
+  // Word/PowerPoint: ảnh, font tải xong thì trang cao lên → đo lại, không cắt mất nội dung
+  watchHtmlSizes() {
+    this.nodeRO = new ResizeObserver((entries) => {
+      let changed = false;
+      for (const e of entries) {
+        const p = this.pages.find((x) => x.node === e.target);
+        if (!p) continue;
+        const w = p.node.offsetWidth, h = p.node.offsetHeight;
+        if (h && (Math.abs(h - p.base.h) > 1 || Math.abs(w - p.base.w) > 1)) {
+          p.base = { w: w || p.base.w, h };
+          p.box.style.width = p.base.w + 'px';
+          changed = true;
+        }
+      }
+      if (changed) {
+        const a = this.anchor();
+        for (const p of this.pages) this.sizePage(p);
+        this.restore(a);
+      }
+    });
+    for (const p of this.pages) this.nodeRO.observe(p.node);
   }
 
   setZoom(z) {

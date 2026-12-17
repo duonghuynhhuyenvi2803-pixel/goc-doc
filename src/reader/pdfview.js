@@ -46,7 +46,11 @@ export class PdfView {
       for (const e of entries) if (e.isIntersecting) this.renderPage(this.pages[+e.target.dataset.page - 1]);
     }, { root: this.scroller, rootMargin: '600px 0px' });
 
-    this.scroller.addEventListener('scroll', () => { this.hidePopup(); this.trackPage(); }, { passive: true });
+    this.scroller.addEventListener('scroll', () => {
+      this.hidePopup(); this.trackPage();
+      clearTimeout(this._ht); this._ht = setTimeout(() => this.heal(), 150);
+    }, { passive: true });
+    this._hi = setInterval(() => this.heal(), 1500);
     // Chỉ dàn lại trang khi BỀ NGANG khung đổi (kéo thanh chia, xoay máy) —
     // đổi chiều cao (thanh địa chỉ điện thoại, bàn phím) không được làm nhảy trang.
     this.ro = new ResizeObserver(() => {
@@ -75,6 +79,7 @@ export class PdfView {
   destroy() {
     this.dead = true;
     clearTimeout(this._rt);
+    clearInterval(this._hi);
     clearTimeout(this._st);
     this.io.disconnect();
     this.ro.disconnect();
@@ -224,8 +229,14 @@ export class PdfView {
       this.drawHighlights(p); this.drawInk(p);
       return;
     }
-    if (p.rendered) { this.unrender(p); this.renderPage(p); }
-    else { this.drawHighlights(p); this.drawInk(p); }
+    if (p.rendered || p.rendering) {
+      // kéo giãn hình cũ cho khớp khổ mới trong lúc chờ vẽ lại → không bị trắng
+      p.canvas.style.width = p.W + 'px';
+      p.canvas.style.height = p.H + 'px';
+      p.rendered = false;
+      if (this.isNear(p)) this.renderPage(p);
+    }
+    this.drawHighlights(p); this.drawInk(p);
   }
 
   // Giữ nguyên chỗ đang đọc (trang + vị trí trong trang) khi phóng to / đổi khổ
@@ -244,6 +255,7 @@ export class PdfView {
     this._lastW = this.scroller.clientWidth;
     for (const p of this.pages) this.sizePage(p);
     this.restore(a);
+    setTimeout(() => this.heal(), 50);
   }
 
   // Word/PowerPoint: ảnh, font tải xong thì trang cao lên → đo lại, không cắt mất nội dung
@@ -275,39 +287,80 @@ export class PdfView {
     this.cb.onZoom?.(this.zoom);
   }
 
+  // Vẽ một trang PDF. Chống "trang trắng / mất hình / mất chữ":
+  // - vẽ vào canvas mới rồi mới thay, nên trang cũ vẫn hiện trong lúc vẽ lại
+  // - nếu trong lúc vẽ mà khổ trang đổi (phóng to, kéo thanh chia, mở Meet…) thì vẽ lại theo khổ mới
+  // - giới hạn kích thước canvas để máy yếu / Safari không bị trắng trang
   async renderPage(p) {
-    if (this.dead || this.isHtml || !p || p.rendered || p.rendering) return;
+    if (this.dead || this.isHtml || !p) return;
+    if (p.rendered && p.renderedScale === p.scale) return;
+    if (p.rendering) { p.dirty = true; return; }
     p.rendering = true;
+    p.dirty = false;
+    const gen = (p.gen = (p.gen || 0) + 1);
+    const scale = p.scale;
+    const stale = () => this.dead || gen !== p.gen || scale !== p.scale;
     try {
       const page = await this.pdf.getPage(p.num);
-      const viewport = page.getViewport({ scale: p.scale });
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      p.canvas.width = Math.floor(viewport.width * dpr);
-      p.canvas.height = Math.floor(viewport.height * dpr);
-      p.canvas.style.width = p.W + 'px';
-      p.canvas.style.height = p.H + 'px';
-      const ctx = p.canvas.getContext('2d');
-      p.task = page.render({ canvasContext: ctx, viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
+      if (stale()) return;
+      const viewport = page.getViewport({ scale });
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const MAX_PX = 16e6;
+      if (viewport.width * viewport.height * dpr * dpr > MAX_PX) dpr = Math.sqrt(MAX_PX / (viewport.width * viewport.height));
+      const c = document.createElement('canvas');
+      c.className = 'page-canvas';
+      c.width = Math.max(1, Math.floor(viewport.width * dpr));
+      c.height = Math.max(1, Math.floor(viewport.height * dpr));
+      p.task = page.render({ canvasContext: c.getContext('2d'), viewport, transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : null });
       await p.task.promise;
-      p.text.innerHTML = '';
-      const tl = new pdfjsLib.TextLayer({ textContentSource: page.streamTextContent(), container: p.text, viewport });
+      if (stale()) return;
+      c.style.width = p.W + 'px';
+      c.style.height = p.H + 'px';
+      p.canvas.replaceWith(c);
+      p.canvas = c;
+      const text = document.createElement('div');
+      text.className = 'textLayer';
+      p.text.replaceWith(text);
+      p.text = text;
+      const tl = new pdfjsLib.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport });
       await tl.render();
+      if (stale()) return;
       p.rendered = true;
-      this.rendered.push(p);
+      p.renderedScale = scale;
+      if (!this.rendered.includes(p)) this.rendered.push(p);
       this.drawHighlights(p);
       this.drawInk(p);
       this.markSearch(p);
       this.evict();
     } catch (e) {
-      if (e?.name !== 'RenderingCancelledException') console.warn(e);
+      if (e?.name !== 'RenderingCancelledException') console.warn('renderPage', p.num, e);
     } finally {
       p.rendering = false;
+      if (!this.dead && (p.dirty || p.renderedScale !== p.scale) && this.isNear(p)) {
+        p.rendered = false;
+        setTimeout(() => this.renderPage(p), 0);
+      }
+    }
+  }
+
+  isNear(p, margin = 800) {
+    const r = p.el.getBoundingClientRect(), v = this.scroller.getBoundingClientRect();
+    return r.bottom > v.top - margin && r.top < v.bottom + margin;
+  }
+
+  // Tự kiểm tra: trang nào đang trong tầm nhìn mà chưa vẽ (hoặc vẽ sai khổ) thì vẽ lại
+  heal() {
+    if (this.dead || this.isHtml) return;
+    for (const p of this.pages) {
+      if ((!p.rendered || p.renderedScale !== p.scale) && this.isNear(p)) this.renderPage(p);
     }
   }
 
   unrender(p) {
+    p.gen = (p.gen || 0) + 1;
     p.task?.cancel?.();
     p.rendered = false;
+    p.renderedScale = 0;
     p.canvas.width = p.canvas.height = 0;
     p.text.innerHTML = '';
     this.rendered = this.rendered.filter((x) => x !== p);
@@ -315,14 +368,9 @@ export class PdfView {
 
   evict() {
     if (this.rendered.length <= MAX_RENDERED) return;
-    const c = this.currentPage;
-    const sorted = [...this.rendered].sort((a, b) => Math.abs(b.num - c) - Math.abs(a.num - c));
-    while (this.rendered.length > MAX_RENDERED) {
-      const p = sorted.shift();
-      if (Math.abs(p.num - c) < 3) break;
-      this.unrender(p);
-      this.io.unobserve(p.el); this.io.observe(p.el);
-    }
+    const sorted = [...this.rendered].filter((p) => !this.isNear(p, 1600))
+      .sort((a, b) => Math.abs(b.num - this.currentPage) - Math.abs(a.num - this.currentPage));
+    while (this.rendered.length > MAX_RENDERED && sorted.length) this.unrender(sorted.shift());
   }
 
   trackPage() {
